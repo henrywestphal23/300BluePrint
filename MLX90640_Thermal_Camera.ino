@@ -22,7 +22,7 @@
 /*TODO: 
 Adaptive background averaging - started 
 Average inital bootframe - started
-WiFI integrationw - started
+WiFI integrationw - startedg
 Increasing refresh rate (Determine how quickly we can process frames)
 Update to improve tracking multiple tracks (Increasing frames will allow lower match distance)
 */
@@ -280,7 +280,7 @@ void setup() {
   Serial.println(WiFi.softAPIP());
   server.begin();
 
-  Wire.begin();
+  Wire.begin(21, 23);
 
   Wire.beginTransmission((uint8_t)MLX90640_address);
   if (Wire.endTransmission() != 0) {
