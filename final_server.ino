@@ -43,41 +43,65 @@ void setup()
 void loop()
 {
   WiFiClient client = server.available();
-  client.setTimeout(2);//will wait for maximum of 2 seconds for data
+  client.setTimeout(2);
+
   if (client)
   {
     if (client.connected())
     {
       String line = client.readStringUntil('\n');
-      //print updated count or the received line
-      //note that if the received line starts with '-', '+', or '#', the code will assume we are decrementing, incrementing, or setting the count, respectively
-      //recieved lines starting with any other character will be printed to the serial monitor
-      //more cases can be added
-      //measure_delta_time(line.length());//comment this out if you don't want to see this info printed
-      switch(line[0])
+
+      switch (line[0])
       {
-        case '-'  : Serial.printf("updated count: %u\r\n", --count);
+        case '-':
+          if (count > 0) count--;
+          Serial.printf("updated count: %u\r\n", count);
           break;
-        case '+'  : Serial.printf("updated count: %u\r\n", ++count);
+
+        case '+':
+          Serial.printf("updated count: %u\r\n", ++count);
           break;
-        case '#'  : Serial.printf("updated count: %u\r\n", count = line.substring(1).toInt());
+
+        case '#':
+          Serial.printf("updated count: %u\r\n", count = line.substring(1).toInt());
           break;
-        case '\0' : //nothing to do if empty String
+
+        case '\0':
           break;
-        default   : Serial.println(line);
-          if(line.indexOf("client started") >= 0) resetRequestFlag = 0;//indicates reset was sucessful
+
+        default:
+          Serial.println(line);
+          if (line.indexOf("client started") >= 0)
+            resetRequestFlag = 0;
       }
-      //if flag is set, we send a reset request
+
       if (resetRequestFlag)
       {
         client.print("r\n");
         Serial.println("client reset!");
-        lastResetTime = millis(); 
+        lastResetTime = millis();
       }
-      else client.print("\n");//print something to client so it doesn't have to wait for entirety of timeout when checking for reset
+      else
+      {
+        client.print("\n");
+      }
+
       client.stop();
     }
   }
+
+  // Remotely reset client
+  while (Serial.available() > 0)
+  {
+    char c = Serial.read();
+
+    if (c == 'r' || c == 'R')
+    {
+      resetRequestFlag = 1;
+      Serial.println("Remote reset requested");
+    }
+  }
+
   esp_task_wdt_reset();
 }
 
