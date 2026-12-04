@@ -3,8 +3,7 @@
 #include "MLX90640_API.h"
 #include "MLX90640_I2C_Driver.h"
 #include <WiFi.h>
-#include "WirelessCommunication.h"
-#include "sharedVariable.h"
+#include <WiFiUdp.h>
 
 #define EMMISIVITY 0.97 //how well an object reflects thermal radiation
 #define TA_SHIFT 8 //ambient temperature of the device
@@ -32,7 +31,19 @@ Update to improve tracking multiple tracks (Increasing frames will allow lower m
 */
 
 //WIFI INFO
-volatile shared_uint32 sharedcount; 
+
+// ---- Count link to receiver ESP32 (receiver runs the access point) ----
+const char*     COUNT_AP_SSID = "Team007";
+const char*     COUNT_AP_PASS = "blueprint";
+const IPAddress COUNT_RX_IP(192, 168, 4, 1);       // default softAP address
+const uint16_t  COUNT_PORT = 80;
+#define COUNT_HEARTBEAT_MS 2000
+#define WIFI_RETRY_MS      5000
+
+static WiFiUDP  countUdp;
+static int32_t  lastSentCount = INT32_MIN;
+static uint32_t lastSentMs = 0;
+static uint32_t lastRetryMs = 0;
 
 paramsMLX90640 mlx90640;
 const byte MLX90640_address = 0x33;
@@ -188,7 +199,6 @@ void updateTracks(int numBlobs) {
       tracks[t].x = blobs[bestB].cx;
       tracks[t].y = blobs[bestB].cy;
       getTrackDirection(tracks[t]);
-      sharedcount.value = peopleTotal;
       tracks[t].missed = 0;
       blobUsed[bestB] = true;
       trackMatched[t] = true;
@@ -241,11 +251,48 @@ void getTrackDirection(Track &t) {
   }
 }
 
+// ------------------------- Send count to receiver ---------------------------
+
+void initCountLink() {
+  Serial.print("Attempting to connect");
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(COUNT_AP_SSID, COUNT_AP_PASS);  // non-blocking
+  countUdp.begin(COUNT_PORT);
+  while (WiFi.status() != WL_CONNECTED) {
+    Serial.print(".");
+    delay(500);
+  }
+}
+
+void sendPeopleCount() {
+  uint32_t now = millis();
+
+  if (WiFi.status() != WL_CONNECTED) {
+    lastSentCount = INT32_MIN;  // force a resend once reconnected
+    if (now - lastRetryMs >= WIFI_RETRY_MS) {
+      lastRetryMs = now;
+      WiFi.disconnect();
+      WiFi.begin(COUNT_AP_SSID, COUNT_AP_PASS);
+    }
+    return;
+  }
+
+  if (peopleTotal == lastSentCount && (now - lastSentMs) < COUNT_HEARTBEAT_MS) return;
+
+  countUdp.beginPacket(COUNT_RX_IP, COUNT_PORT);
+  countUdp.print("C:");
+  countUdp.print(peopleTotal);
+  countUdp.print('\n');
+  countUdp.endPacket();
+
+  lastSentCount = peopleTotal;
+  lastSentMs = now;
+}
+
 // ------------------------- Main Loop ----------------------------------------
 void setup() {
   Serial.begin(115200);
-  init_wifi_task();
-  INIT_SHARED_VARIABLE(sharedcount, peopleTotal);
+  initCountLink();
   
   Wire.begin(21, 23); //whoops
 
@@ -273,7 +320,9 @@ void loop() {
   readTempValues();               // fills tempValues[]
   updateBackgroundAndMask();      // fills foreground[]
   int n = findBlobs();            // fills blobs[]
-  sharedcount.value++;
-  delay(500);
   updateTracks(n);                // matches blobs to tracks, finishes old ones
+  peopleTotal++;
+  Serial.println(peopleTotal);
+  sendPeopleCount();              // UDP to receiver ESP32
+  delay(500);
 }
