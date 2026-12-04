@@ -1,5 +1,6 @@
 #include <WiFi.h>
 #include <esp_task_wdt.h>
+#include <WiFiUDP.h>
 #define BUTTON_PIN 0//boot button
 
 void IRAM_ATTR reset_req_TSR();
@@ -7,6 +8,10 @@ void measure_delta_time(uint32_t len);
 
 const char *ssid = "Team007";
 const char *password = "blueprint";
+WiFiClient client;
+// udp
+WiFiUDP udp;
+char udpBuf[64];
 
 WiFiServer server(80);
 volatile uint32_t count = 0;
@@ -18,7 +23,9 @@ esp_task_wdt_config_t watchdog = {.timeout_ms = 5000, .trigger_panic = true};
 
 void setup()
 {
+
   Serial.begin(115200);
+
   
   // WiFi connection procedure
   WiFi.mode(WIFI_AP);
@@ -27,6 +34,7 @@ void setup()
   Serial.println(WiFi.softAPIP());
   
   server.begin();
+  udp.begin(80);
 
   //watchdog timer with 5s period
   esp_task_wdt_init(&watchdog); //enable watchdog (which will restart ESP32 if it hangs)
@@ -39,56 +47,86 @@ void setup()
   attachInterrupt(BUTTON_PIN, reset_req_TSR, FALLING);
   lastResetTime = millis();
 }
+IPAddress lastClientIP;
+uint16_t lastClientPort = 0;
+bool hasClientAddr = false;
 
 void loop()
 {
-  WiFiClient client = server.available();
-  client.setTimeout(2);
-
-  if (client)
-  {
-    if (client.connected())
-    {
-      String line = client.readStringUntil('\n');
-
-      switch (line[0])
-      {
-        case '-':
-          if (count > 0) count--;
-          Serial.printf("updated count: %u\r\n", count);
-          break;
-
-        case '+':
-          Serial.printf("updated count: %u\r\n", ++count);
-          break;
-
-        case '#':
-          Serial.printf("updated count: %u\r\n", count = line.substring(1).toInt());
-          break;
-
-        case '\0':
-          break;
-
-        default:
-          Serial.println(line);
-          if (line.indexOf("client started") >= 0)
-            resetRequestFlag = 0;
+  //WiFiClient incoming = server.available();
+  //client.setTimeout(2);
+  int packetSize = udp.parsePacket();
+  if (packetSize > 0) {
+    lastClientIP = udp.remoteIP();
+    lastClientPort = udp.remotePort();
+    hasClientAddr = true;
+    int len = udp.read(udpBuf, sizeof(udpBuf) - 1);
+    if (len > 0) {
+      udpBuf[len] = '\0';
+      String msg(udpBuf);
+      msg.trim();
+      if (msg.startsWith("C:")) {
+        count = msg.substring(2).toInt();
+        Serial.printf("UDP count received: %u\r\n", count);
       }
+      else if (msg.indexOf("client started") >= 0) {
+        count = 0;
+        resetRequestFlag = 0;
+        Serial.println("Client started, count reset to 0");
+      }
+    }
+  }
+
+  // if (incoming)
+  // {
+  //   client.stop();
+  //   client = incoming;
+  //   client.setTimeout(2);
+  //   if (client.connected() && client.available())
+  //   {
+  //     String line = client.readStringUntil('\n');
+
+  //     switch (line[0])
+  //     {
+  //       case '-':
+  //         if (count > 0) count--;
+  //         Serial.printf("updated count: %u\r\n", count);
+  //         break;
+
+  //       case '+':
+  //         Serial.printf("updated count: %u\r\n", ++count);
+  //         break;
+
+  //       case '#':
+  //         Serial.printf("updated count: %u\r\n", count = line.substring(1).toInt());
+  //         break;
+
+  //       case '\0':
+  //         break;
+
+  //       default:
+  //         Serial.println(line);
+  //         if (line.indexOf("client started") >= 0)
+  //           resetRequestFlag = 0;
+  //     }
 
       if (resetRequestFlag)
       {
-        client.print("r\n");
+        udp.beginPacket(lastClientIP, lastClientPort);
+        udp.print("r\n");
+        udp.endPacket();
+        //client.print("r\n");
         Serial.println("client reset!");
         lastResetTime = millis();
+        resetRequestFlag = 0;
+        //client.stop();
       }
-      else
-      {
-        client.print("\n");
-      }
+      // else
+      // {
+      //   client.print("\n");
+      // }
 
-      client.stop();
-    }
-  }
+    
 
   // Remotely reset client
   while (Serial.available() > 0)
